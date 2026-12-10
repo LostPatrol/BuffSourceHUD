@@ -74,9 +74,23 @@ class UPlayerAfflictionComponent : public UPawnAfflictionComponent
 };
 
 UCLASS(BlueprintType)
+class UPlayerCharacterData : public UPrimaryDataAsset
+{
+    GENERATED_BODY()
+public:
+    // Resolve the original class tint used by the game.
+    UFUNCTION(BlueprintPure)
+    FLinearColor GetColor() const { return FLinearColor::White; }
+};
+
+UCLASS(BlueprintType)
 class UPlayerCharacterID : public UDataAsset
 {
     GENERATED_BODY()
+public:
+    // Read the stock identity's interface data.
+    UFUNCTION(BlueprintPure)
+    UPlayerCharacterData* GetCharacterData() const { return nullptr; }
 };
 
 UCLASS(BlueprintType)

@@ -53,6 +53,43 @@ void MakeGlyphLookup(UBlueprint* BP, const StockRefs& Stock)
     ReturnObject(Graph, Next, UTexture2D::StaticClass());
 }
 
+// Return the native linear colour from one tint lookup branch.
+void ReturnTint(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Value = nullptr)
+{
+    auto* Result = Node<UK2Node_FunctionResult>(Graph);
+    Result->AllocateDefaultPins();
+    auto ColorType = Type(K2::PC_Struct);
+    ColorType.PinSubCategoryObject = TBaseStructure<FLinearColor>::Get();
+    auto* Output = Result->CreateUserDefinedPin(TEXT("Value"), ColorType, EGPD_Input);
+    Wire(Exec, Result, TEXT("execute"));
+    if (Value) Wire(Value, Output);
+    else Output->DefaultValue = TEXT("(R=1.0,G=1.0,B=1.0,A=1.0)");
+}
+
+// Read the stock lobby colour belonging to the class represented by each glyph.
+void MakeGlyphTint(UBlueprint* BP, const StockRefs& Stock)
+{
+    auto* Entry = Function(BP, TEXT("GlyphTintFor"));
+    auto* Graph = Entry->GetGraph();
+    auto* Texture = Input(Entry, TEXT("Glyph"), K2::PC_Object, UTexture2D::StaticClass());
+    auto* Next = Then(Entry);
+    for (int32 Index = 0; Index < Stock.ClassIcons.Num(); ++Index)
+    {
+        auto* Equals = Call(Graph, UKismetMathLibrary::StaticClass(), TEXT("EqualEqual_ObjectObject"));
+        Wire(Texture, Equals, TEXT("A"));
+        Pin(Equals, TEXT("B"))->DefaultObject = Stock.ClassIcons[Index];
+        auto* Match = Branch(Graph, Next, Out(Equals));
+        auto* Data = Call(Graph, UPlayerCharacterID::StaticClass(), TEXT("GetCharacterData"));
+        Pin(Data, TEXT("self"))->DefaultObject = Stock.CharacterIDs[Index];
+        auto* HasData = Branch(Graph, Then(Match), Valid(Graph, Out(Data)));
+        auto* Color = Call(Graph, UPlayerCharacterData::StaticClass(), TEXT("GetColor"), nullptr, Out(Data));
+        ReturnTint(Graph, Then(HasData), Out(Color));
+        ReturnTint(Graph, Pin(HasData, TEXT("else")));
+        Next = Pin(Match, TEXT("else"));
+    }
+    ReturnTint(Graph, Next);
+}
+
 // Read a replicated stock stat by data asset.
 UEdGraphPin* Stat(UEdGraph* Graph, UEdGraphPin* Component, UPawnStat* Asset)
 {

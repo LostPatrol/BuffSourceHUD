@@ -1,7 +1,7 @@
 <!-- Player-facing purpose, installation, and build instructions. -->
 # Buff Source HUD
 
-See which dwarves are providing your Hold the Line damage resistance and, when the source is clear, your passive Shield Link recharge. Small stock class emblems appear in the original Buff area. Simultaneous Hold the Line providers each get an emblem, including teammates of the same class.
+See which dwarves are providing your Hold the Line damage resistance and, when the source is clear, your passive Shield Link recharge. Small emblems use the original class colours in the Buff area. Simultaneous Hold the Line providers each get an emblem, including teammates of the same class.
 
 ## Install
 

@@ -61,6 +61,8 @@ constexpr const TCHAR* BadgeNames[] = {TEXT("Provider0"), TEXT("Provider1"), TEX
 // Render under native HUD scaling using stock-size art and subordinate glyphs.
 constexpr float BuffSize = 75.0f;
 constexpr float BadgeSize = 20.0f;
+// Reclaim the transparent side margins and meet across the antialiased edges.
+constexpr float BadgeJoin = 4.0f;
 // The stock auras refresh periodically. Avoid per-frame enumeration of the roster.
 constexpr TCHAR SampleInterval[] = TEXT("0.20");
 // A perk range is reported in metres, while actor distances use Unreal units.
@@ -187,13 +189,14 @@ UClass* MakeWidget()
     auto* Slot = Root->AddChildToOverlay(Badges);
     Slot->SetHorizontalAlignment(HAlign_Right);
     Slot->SetVerticalAlignment(VAlign_Bottom);
-    for (const auto* Badge : BadgeNames)
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(BadgeNames); ++Index)
     {
         auto* Size = Tree->ConstructWidget<USizeBox>();
         Size->SetWidthOverride(BadgeSize);
         Size->SetHeightOverride(BadgeSize);
-        Badges->AddChildToHorizontalBox(Size);
-        auto* Icon = Tree->ConstructWidget<UImage>(UImage::StaticClass(), Badge);
+        auto* BadgeSlot = Badges->AddChildToHorizontalBox(Size);
+        if (Index > 0) BadgeSlot->SetPadding(FMargin(-BadgeJoin, 0.0f, 0.0f, 0.0f));
+        auto* Icon = Tree->ConstructWidget<UImage>(UImage::StaticClass(), BadgeNames[Index]);
         Icon->bIsVariable = true;
         Size->AddChild(Icon);
         Size->SetVisibility(ESlateVisibility::Collapsed);

@@ -82,9 +82,14 @@ void MakeBadgePaint(UBlueprint* BP, UClass* Widget)
         if (Next.Num() == 2) Wire(Next[1], HasImage, TEXT("execute"));
         auto* Icon = Read(Graph, Widget, BadgeNames[Index], View);
         auto* Slot = Parent(Graph, Icon);
+        auto* Texture = ArrayItem(Graph, Images, nullptr, *Literal);
         auto* Set = Call(Graph, UImage::StaticClass(), TEXT("SetBrushFromTexture"), Then(HasImage), Icon);
-        Wire(ArrayItem(Graph, Images, nullptr, *Literal), Set, TEXT("Texture"));
-        auto* Show = Visibility(Graph, Then(Set), Slot, TEXT("HitTestInvisible"));
+        Wire(Texture, Set, TEXT("Texture"));
+        auto* Tint = Call(Graph, BP->GeneratedClass, TEXT("GlyphTintFor"), Then(Set));
+        Wire(Texture, Tint, TEXT("Glyph"));
+        auto* Paint = Call(Graph, UImage::StaticClass(), TEXT("SetColorAndOpacity"), Then(Tint), Icon);
+        Wire(Pin(Tint, TEXT("Value")), Paint, TEXT("InColorAndOpacity"));
+        auto* Show = Visibility(Graph, Then(Paint), Slot, TEXT("HitTestInvisible"));
         auto* Hide = Visibility(Graph, Pin(HasImage, TEXT("else")), Slot, TEXT("Collapsed"));
         Next = {Then(Show), Then(Hide)};
     }
@@ -207,6 +212,8 @@ void MakeController(const StockRefs& Stock, UClass* Widget)
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("SearchIndex"), Type(K2::PC_Int)));
     Compile(BP);
     MakeGlyphLookup(BP, Stock);
+    MakeGlyphTint(BP, Stock);
+    Compile(BP);
     MakeStockRow(BP, Stock);
     MakeLinkCanvas(BP, Stock);
     MakeBadgePaint(BP, Widget);
