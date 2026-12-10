@@ -47,7 +47,7 @@ Invoke-Stage $editor 'registry' ($common + @('-run=BuffSourceAuthor',"-RegistryI
 
 # Package only the new Blueprints and their registry. Cooked stock-name fixtures stay here.
 $files = [ordered]@{ 'AssetRegistry.bin' = $registry }
-foreach ($name in 'InitCave','WBP_BuffSources','BP_BuffSourceSnapshot') {
+foreach ($name in 'InitCave','WBP_BuffSources','BP_BuffSourceSnapshot','BPI_BuffSedi','BP_BuffSediResolver') {
     foreach ($extension in 'uasset','uexp') {
         $relative = "Content/BuffSourceHUD/$name.$extension"
         $files[$relative] = Join-Path $cooked "FSD/$relative"
@@ -74,6 +74,6 @@ Get-FileHash -LiteralPath (Join-Path $dist (Split-Path $pak -Leaf)) -Algorithm S
 
 # Archive the tested runtime package with its notices at the ZIP root.
 $notice = Join-Path $projectRoot 'LICENSES.txt'
-$zip = Join-Path $dist 'BuffSourceHUD-1.1.0.zip'
+$zip = Join-Path $dist 'BuffSourceHUD-1.1.1.zip'
 Compress-Archive -LiteralPath (Join-Path $dist 'BuffSourceHUD_P.pak'),$notice -DestinationPath $zip -Force
 Get-FileHash -LiteralPath $zip -Algorithm SHA256

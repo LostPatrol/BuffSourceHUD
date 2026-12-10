@@ -1,5 +1,8 @@
 // Render the source emblems in the live stock Buff row.
 
+// The SEDI progress bar includes vertical padding below the painted icon.
+constexpr TCHAR SediIconBottomFraction[] = TEXT("0.72");
+
 // Place the indicator according to the game's visibility controls.
 UK2Node_CallFunction* Visibility(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Widget, const TCHAR* Value)
 {
@@ -56,12 +59,37 @@ void MakeEffectCanvas(UBlueprint* BP, const StockRefs& Stock)
     auto* Match = Branch(Graph, Then(HasItem), Out(Compare));
     auto* Icon = Read(Graph, Stock.Item, TEXT("Icon"), Item);
     auto* HasIcon = Branch(Graph, Then(Match), Valid(Graph, Icon));
-    ReturnObject(Graph, Then(HasIcon), UCanvasPanel::StaticClass(), CastTo(Graph, Parent(Graph, Icon), UCanvasPanel::StaticClass()));
+    auto* Visible = Branch(Graph, Then(HasIcon), Out(Call(Graph, UWidget::StaticClass(), TEXT("IsVisible"), nullptr, Icon)));
+    ReturnObject(Graph, Then(Visible), UCanvasPanel::StaticClass(), CastTo(Graph, Parent(Graph, Icon), UCanvasPanel::StaticClass()));
     ReturnObject(Graph, Pin(More, TEXT("else")), UCanvasPanel::StaticClass());
     auto* Next = Store(Graph, Pin(Match, TEXT("else")), TEXT("SearchIndex"), Math(Graph, TEXT("Add_IntInt"), Index, nullptr, TEXT("1")));
     Wire(Pin(HasItem, TEXT("else")), Next->GetOwningNode(), TEXT("execute"));
     Wire(Pin(HasIcon, TEXT("else")), Next->GetOwningNode(), TEXT("execute"));
+    Wire(Pin(Visible, TEXT("else")), Next->GetOwningNode(), TEXT("execute"));
     Wire(Next, More, TEXT("execute"));
+}
+
+// Prefer a visible SEDI icon or positive row and keep the native layout as fallback.
+void MakeEffectTarget(UBlueprint* BP, bool bDebuff)
+{
+    auto* Entry = Function(BP, bDebuff ? TEXT("FindDebuffTarget") : TEXT("FindBuffTarget"));
+    auto* Graph = Entry->GetGraph();
+    auto* Affliction = Input(Entry, TEXT("Affliction"), K2::PC_Object, UPawnAffliction::StaticClass());
+    auto* Sedi = Call(Graph, BP->GeneratedClass, TEXT("FindSediTarget"), Then(Entry));
+    Wire(Affliction, Sedi, TEXT("Affliction"));
+    auto* SediTarget = Pin(Sedi, TEXT("Value"));
+    auto* Found = Branch(Graph, Then(Sedi), Valid(Graph, SediTarget));
+    ReturnObject(Graph, Then(Found), UWidget::StaticClass(), SediTarget);
+    auto* Stock = Call(Graph, BP->GeneratedClass, bDebuff ? TEXT("FindDebuffRow") : TEXT("FindBuffRow"), Pin(Found, TEXT("else")));
+    auto* Row = Pin(Stock, TEXT("Value"));
+    auto* HasRow = Branch(Graph, Then(Stock), Valid(Graph, Row));
+    ReturnObject(Graph, Pin(HasRow, TEXT("else")), UWidget::StaticClass());
+    auto* HasEffect = Branch(Graph, Then(HasRow), Valid(Graph, Affliction));
+    ReturnObject(Graph, Pin(HasEffect, TEXT("else")), UWidget::StaticClass(), Row);
+    auto* Canvas = Call(Graph, BP->GeneratedClass, TEXT("FindEffectCanvas"), Then(HasEffect));
+    Wire(Row, Canvas, TEXT("Row"));
+    Wire(Affliction, Canvas, TEXT("Effect"));
+    ReturnObject(Graph, Then(Canvas), UWidget::StaticClass(), Pin(Canvas, TEXT("Value")));
 }
 
 // Update the three small role images, collapsing unused slots.
@@ -122,7 +150,37 @@ UEdGraphPin* AttachHold(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* View, U
     auto* Show = Visibility(Graph, Then(Set), Slot, TEXT("HitTestInvisible"));
     auto* Add = Call(Graph, UHorizontalBox::StaticClass(), TEXT("AddChildToHorizontalBox"), Then(Show), Row);
     Wire(View, Add, TEXT("Content"));
-    return Then(Add);
+    auto* Align = Call(Graph, UHorizontalBoxSlot::StaticClass(), TEXT("SetVerticalAlignment"), Then(Add), Out(Add));
+    Pin(Align, TEXT("InVerticalAlignment"))->DefaultValue = TEXT("VAlign_Center");
+    return Then(Align);
+}
+
+// Overlay the existing badge at the SEDI progress bar's right-bottom viewport position.
+UEdGraphPin* PositionSediBadge(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* View, UEdGraphPin* Icon)
+{
+    auto* InViewport = Branch(Graph, Exec, Out(Call(Graph, UUserWidget::StaticClass(), TEXT("IsInViewport"), nullptr, View)));
+    auto* Detach = Call(Graph, UWidget::StaticClass(), TEXT("RemoveFromParent"), Pin(InViewport, TEXT("else")), View);
+    auto* Add = Call(Graph, UUserWidget::StaticClass(), TEXT("AddToViewport"), Then(Detach), View);
+    Pin(Add, TEXT("ZOrder"))->DefaultValue = TEXT("20");
+    auto* Align = Call(Graph, UUserWidget::StaticClass(), TEXT("SetAlignmentInViewport"), Then(Add), View);
+    Pin(Align, TEXT("Alignment"))->DefaultValue = TEXT("(X=1.0,Y=1.0)");
+
+    auto* Geometry = Out(Call(Graph, UWidget::StaticClass(), TEXT("GetCachedGeometry"), nullptr, Icon));
+    auto* Size = Call(Graph, USlateBlueprintLibrary::StaticClass(), TEXT("GetLocalSize"));
+    Wire(Geometry, Size, TEXT("Geometry"));
+    auto* Axes = Call(Graph, UKismetMathLibrary::StaticClass(), TEXT("BreakVector2D"));
+    Wire(Out(Size), Axes, TEXT("InVec"));
+    auto* Corner = Call(Graph, UKismetMathLibrary::StaticClass(), TEXT("MakeVector2D"));
+    Wire(Pin(Axes, TEXT("X")), Corner, TEXT("X"));
+    Wire(Math(Graph, TEXT("Multiply_FloatFloat"), Pin(Axes, TEXT("Y")), nullptr, SediIconBottomFraction), Corner, TEXT("Y"));
+    auto* Convert = Call(Graph, USlateBlueprintLibrary::StaticClass(), TEXT("LocalToViewport"));
+    HudWorldContext(Graph, Convert);
+    Wire(Geometry, Convert, TEXT("Geometry"));
+    Wire(Out(Corner), Convert, TEXT("LocalCoordinate"));
+    auto* Position = Call(Graph, UUserWidget::StaticClass(), TEXT("SetPositionInViewport"), Then(Align), View);
+    Wire(Then(InViewport), Position, TEXT("execute"));
+    Wire(Pin(Convert, TEXT("PixelPosition")), Position, TEXT("Position"));
+    return Then(Position);
 }
 
 // Reuse an owned widget and reopen it on the current HUD when necessary.
@@ -142,22 +200,12 @@ void MakeDraw(UBlueprint* BP, UClass* Widget, const StockRefs& Stock, const Sour
             Math(Graph, TEXT("EqualEqual_IntInt"), Out(Count), nullptr, TEXT("1"))));
     }
     auto* Active = Branch(Graph, Then(Entry), HasIcons);
-    auto* RowCall = Call(Graph, BP->GeneratedClass, &Effect == &Radiation ? TEXT("FindDebuffRow") : TEXT("FindBuffRow"), Then(Active));
-    auto* Row = Pin(RowCall, TEXT("Value"));
-    auto* HasRow = Branch(Graph, Then(RowCall), Valid(Graph, Row));
-    auto* Ready = Then(HasRow);
-    UEdGraphPin* Target = Row;
-    if (Affliction)
-    {
-        auto* Find = Call(Graph, BP->GeneratedClass, TEXT("FindEffectCanvas"), Ready);
-        Wire(Row, Find, TEXT("Row"));
-        Pin(Find, TEXT("Effect"))->DefaultObject = Affliction;
-        Target = Pin(Find, TEXT("Value"));
-        Ready = Then(Find);
-    }
-    auto* ValidTarget = Branch(Graph, Ready, Valid(Graph, Target));
+    auto* Find = Call(Graph, BP->GeneratedClass, &Effect == &Radiation ? TEXT("FindDebuffTarget") : TEXT("FindBuffTarget"), Then(Active));
+    Pin(Find, TEXT("Affliction"))->DefaultObject = Affliction;
+    auto* Target = Pin(Find, TEXT("Value"));
+    auto* ValidTarget = Branch(Graph, Then(Find), Valid(Graph, Target));
     auto* Hide = Branch(Graph, Pin(Active, TEXT("else")), Valid(Graph, View));
-    for (auto* Unavailable : {HasRow, ValidTarget}) Wire(Pin(Unavailable, TEXT("else")), Hide, TEXT("execute"));
+    Wire(Pin(ValidTarget, TEXT("else")), Hide, TEXT("execute"));
     Call(Graph, UWidget::StaticClass(), TEXT("RemoveFromParent"), Then(Hide), View);
     auto* Exists = Branch(Graph, Then(ValidTarget), Valid(Graph, View));
     auto* Create = Call(Graph, UWidgetBlueprintLibrary::StaticClass(), TEXT("Create"), Pin(Exists, TEXT("else")));
@@ -166,13 +214,25 @@ void MakeDraw(UBlueprint* BP, UClass* Widget, const StockRefs& Stock, const Sour
     Create->PinDefaultValueChanged(WidgetPin);
     Wire(Out(Call(Graph, Gameplay::StaticClass(), TEXT("GetPlayerController"))), Create, TEXT("OwningPlayer"));
     auto* StoreView = Store(Graph, Then(Create), Effect.Slot, CastTo(Graph, Out(Create), Widget));
-    auto* Attached = Branch(Graph, Then(Exists), Math(Graph, TEXT("EqualEqual_ObjectObject"), Parent(Graph, View), Target));
     auto* HasView = Branch(Graph, StoreView, Valid(Graph, View));
-    Wire(Pin(Attached, TEXT("else")), HasView, TEXT("execute"));
-    auto* Add = Affliction ? AttachCanvas(Graph, Then(HasView), View, Target) :
-        AttachHold(Graph, Then(HasView), View, Row, Widget, Stock.HoldIcon);
+    Wire(Then(Exists), HasView, TEXT("execute"));
+
+    auto* Panel = Affliction ? CastTo(Graph, Target, UCanvasPanel::StaticClass()) : CastTo(Graph, Target, UHorizontalBox::StaticClass());
+    auto* Ready = Then(HasView);
+    UEdGraphPin* SediPosition = nullptr;
+    if (Affliction)
+    {
+        auto* NativeCanvas = Branch(Graph, Ready, Valid(Graph, Panel));
+        Ready = Then(NativeCanvas);
+        SediPosition = PositionSediBadge(Graph, Pin(NativeCanvas, TEXT("else")), View, Target);
+    }
+    auto* Attached = Branch(Graph, Ready, Math(Graph, TEXT("EqualEqual_ObjectObject"), Parent(Graph, View), Panel));
+    auto* Detach = Call(Graph, UWidget::StaticClass(), TEXT("RemoveFromParent"), Pin(Attached, TEXT("else")), View);
+    auto* Add = Affliction ? AttachCanvas(Graph, Then(Detach), View, Panel) :
+        AttachHold(Graph, Then(Detach), View, Panel, Widget, Stock.HoldIcon);
     auto* Paint = Call(Graph, BP->GeneratedClass, TEXT("PaintBadges"), Add);
     Wire(Then(Attached), Paint, TEXT("execute"));
+    if (SediPosition) Wire(SediPosition, Paint, TEXT("execute"));
     Wire(View, Paint, TEXT("View"));
     Wire(Images, Paint, TEXT("Images"));
 }
@@ -236,7 +296,7 @@ void MakeTimer(UBlueprint* BP)
 }
 
 // Generate the local HUD and the listen-server sampler in the same Blueprint.
-void MakeController(const StockRefs& Stock, UClass* Widget, UClass* Snapshot)
+void MakeController(const StockRefs& Stock, UClass* Widget, UClass* Snapshot, UClass* SediInterface)
 {
     auto* BP = Make(CavePath, AActor::StaticClass());
     for (const auto* Effect : SourceEffects)
@@ -246,6 +306,7 @@ void MakeController(const StockRefs& Stock, UClass* Widget, UClass* Snapshot)
     }
     Member(BP, CollectedSources, APlayerCharacter::StaticClass(), true);
     Member(BP, TEXT("CurrentSnapshot"), Snapshot);
+    Member(BP, SediResolverField, UActorComponent::StaticClass());
     for (const auto* Index : {TEXT("RosterIndex"), TEXT("SearchIndex"), SourceIndex, SnapshotIndex, RecipientIndex, ImageIndex})
         check(FBlueprintEditorUtils::AddMemberVariable(BP, Index, Type(K2::PC_Int)));
     Compile(BP);
@@ -255,6 +316,7 @@ void MakeController(const StockRefs& Stock, UClass* Widget, UClass* Snapshot)
     MakeStockRow(BP, Stock, false);
     MakeStockRow(BP, Stock, true);
     MakeEffectCanvas(BP, Stock);
+    MakeSediLookup(BP, SediInterface);
     MakeBadgePaint(BP, Widget);
     MakeFindSnapshot(BP, Snapshot);
     MakeSpawnSnapshot(BP, Snapshot);
@@ -263,6 +325,9 @@ void MakeController(const StockRefs& Stock, UClass* Widget, UClass* Snapshot)
         MakeCollector(BP, Stock, *Effect);
         MakeSnapshotImages(BP, Snapshot, *Effect);
     }
+    Compile(BP);
+    MakeEffectTarget(BP, false);
+    MakeEffectTarget(BP, true);
     Compile(BP);
     MakeConsiderSource(BP, Stock);
     MakeDraw(BP, Widget, Stock, PassiveLink, Stock.LinkAffliction);

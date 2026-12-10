@@ -3,6 +3,7 @@
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/AssetRegistryState.h"
+#include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -14,17 +15,20 @@
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "K2Node_CallArrayFunction.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_ClassDynamicCast.h"
 #include "K2Node_DynamicCast.h"
 #include "K2Node_Event.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "K2Node_GetArrayItem.h"
 #include "K2Node_IfThenElse.h"
+#include "K2Node_Message.h"
 #include "K2Node_Self.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
@@ -239,6 +243,7 @@ UClass* MakeWidget()
 
 #include "BuffSources.inl"
 #include "BuffAuthority.inl"
+#include "BuffSedi.inl"
 #include "BuffHud.inl"
 
 // Keep the editor fixtures out of both the release whitelist and the cooked registry.
@@ -247,7 +252,7 @@ bool WriteRegistry(const FString& InputPath, const FString& OutputPath)
     TUniquePtr<FArchive> Input(IFileManager::Get().CreateFileReader(*InputPath));
     FAssetRegistryState State;
     if (!Input || !State.Load(*Input)) return false;
-    const TSet<FName> Packages{FName(CavePath), FName(WidgetPath), FName(SnapshotPath)};
+    const TSet<FName> Packages{FName(CavePath), FName(WidgetPath), FName(SnapshotPath), FName(SediInterfacePath), FName(SediResolverPath)};
     FAssetRegistrySerializationOptions Options;
     Options.bSerializeAssetRegistry = true;
     Options.bSerializePackageData = true;
@@ -266,7 +271,9 @@ int32 UBuffSourceAuthorCommandlet::Main(const FString& Params)
     if (FParse::Value(*Params, TEXT("RegistryInput="), In) && FParse::Value(*Params, TEXT("RegistryOutput="), Out))
         return WriteRegistry(In, Out) ? 0 : 1;
     const auto Stock = MakeStock();
-    MakeController(Stock, MakeWidget(), MakeSnapshot());
+    auto* SediInterface = MakeSediInterface();
+    MakeSediResolver(SediInterface);
+    MakeController(Stock, MakeWidget(), MakeSnapshot(), SediInterface);
     UE_LOG(LogTemp, Display, TEXT("BUFF_SOURCE_HUD_GENERATED"));
     return 0;
 }
