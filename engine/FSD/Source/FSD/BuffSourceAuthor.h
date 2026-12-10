@@ -93,6 +93,28 @@ public:
     UPlayerCharacterData* GetCharacterData() const { return nullptr; }
 };
 
+UCLASS(Abstract, Blueprintable)
+class UStatusEffect : public UObject
+{
+    GENERATED_BODY()
+};
+
+UCLASS(BlueprintType)
+class UStatusEffectsComponent : public UActorComponent
+{
+    GENERATED_BODY()
+public:
+    // Query the live stock stack attributed to this specific actor.
+    UFUNCTION(BlueprintPure)
+    int32 GetStackAmount(TSubclassOf<UStatusEffect> StatusEffect, AActor* Owner) const { return 0; }
+};
+
+UCLASS(BlueprintType)
+class AShieldGeneratorActor : public AActor
+{
+    GENERATED_BODY()
+};
+
 UCLASS(BlueprintType)
 class APlayerCharacter : public ACharacter
 {
@@ -109,6 +131,14 @@ public:
     // The native effect list controls visibility of the original badge.
     UPROPERTY(BlueprintReadOnly)
     UPlayerAfflictionComponent* PawnAfflictionComponent = nullptr;
+
+    // Authority owns the effect stack and its source actors.
+    UPROPERTY(BlueprintReadOnly)
+    UStatusEffectsComponent* StatusEffectsComponent = nullptr;
+
+    // Read the original shields currently protecting this dwarf.
+    UFUNCTION(BlueprintPure)
+    TArray<AShieldGeneratorActor*> GetActiveShieldGenerators() { return {}; }
 
     // Ignore providers who have been incapacitated.
     UFUNCTION(BlueprintPure)

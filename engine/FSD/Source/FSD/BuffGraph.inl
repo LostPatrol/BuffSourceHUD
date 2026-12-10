@@ -136,3 +136,16 @@ UEdGraphPin* Input(UK2Node_FunctionEntry* Entry, const TCHAR* Name, FName Catego
 {
     return Entry->CreateUserDefinedPin(Name, Type(Category, Class), EGPD_Output);
 }
+
+// Assign one of the replicated snapshot fields on its owner.
+UEdGraphPin* StoreOn(UEdGraph* Graph, UEdGraphPin* Exec, UClass* Class, const TCHAR* Field,
+    UEdGraphPin* Target, UEdGraphPin* Value)
+{
+    auto* Set = Node<UK2Node_VariableSet>(Graph);
+    Set->VariableReference.SetExternalMember(FName(Field), Class);
+    Set->AllocateDefaultPins();
+    Wire(Exec, Set, TEXT("execute"));
+    Wire(Target, Set, TEXT("self"));
+    Wire(Value, Set, Field);
+    return Then(Set);
+}

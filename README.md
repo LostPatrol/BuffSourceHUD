@@ -1,13 +1,14 @@
 <!-- Player-facing purpose, installation, and build instructions. -->
 # Buff Source HUD
 
-See which dwarves are providing your Hold the Line damage resistance and, when the source is clear, your passive Shield Link recharge. Small emblems use the original class colours in the Buff area. Simultaneous Hold the Line providers each get an emblem, including teammates of the same class.
+See which teammates are affecting your dwarf. Small emblems use the original lobby colours and sit along the bottom-right of the effect icon. Each confirmed teammate gets an emblem, including multiple teammates of the same class.
 
 ## Install
 
-Import the ZIP from GitHub Releases into MINT and load it on the player who wants the HUD. The Pak reads the game's replicated perk stats. Other players can use the original game.
+Import the ZIP from GitHub Releases into MINT. Use the same Pak on the host and everyone who wants the expanded HUD.
 
-The Shield Link emblem follows its passive icon when one teammate qualifies and you have no local Shield Link perk. The mod adds a Hold the Line entry when a teammate's aura reaches you.
+- **With the host running the Pak**, the HUD uses the game's source records for Hold the Line, passive Shield Link, Shield Link overcharge, protection inside Gunner shield generators, and Fat Boy radiation.
+- **With only the receiving player running the Pak**, the HUD shows nearby Hold the Line providers and passive Shield Link when one teammate qualifies and you have no local Shield Link perk.
 
 ## Build
 

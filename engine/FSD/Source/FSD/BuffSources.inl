@@ -158,7 +158,8 @@ void MakeSample(UBlueprint* BP, const StockRefs& Stock)
 {
     auto* Entry = Function(BP, TEXT("SampleSources"));
     auto* Graph = Entry->GetGraph();
-    auto* ClearLink = ArrayCall(Graph, TEXT("Array_Clear"), Read(Graph, nullptr, TEXT("LinkIcons")), Then(Entry));
+    auto* SampleHost = Call(Graph, BP->GeneratedClass, TEXT("SampleAuthority"), Then(Entry));
+    auto* ClearLink = ArrayCall(Graph, TEXT("Array_Clear"), Read(Graph, nullptr, TEXT("LinkIcons")), Then(SampleHost));
     auto* ClearHold = ArrayCall(Graph, TEXT("Array_Clear"), Read(Graph, nullptr, TEXT("HoldIcons")), Then(ClearLink));
     auto* Local = CastTo(Graph, Out(Call(Graph, Gameplay::StaticClass(), TEXT("GetPlayerPawn"))), APlayerCharacter::StaticClass());
     auto* State = CastTo(Graph, Out(Call(Graph, Gameplay::StaticClass(), TEXT("GetGameState"))), AFSDGameState::StaticClass());
@@ -182,7 +183,7 @@ void MakeSample(UBlueprint* BP, const StockRefs& Stock)
     Wire(Link, Consider, TEXT("LinkActive"));
     auto* Advance = Store(Graph, Then(Consider), TEXT("RosterIndex"), Math(Graph, TEXT("Add_IntInt"), Index, nullptr, TEXT("1")));
     Wire(Advance, More, TEXT("execute"));
-    auto* LinkDisplay = Call(Graph, BP->GeneratedClass, TEXT("DrawLink"), Pin(More, TEXT("else")));
-    for (auto* Ignore : {HasLocal, Alive, HasAffliction}) Wire(Pin(Ignore, TEXT("else")), LinkDisplay, TEXT("execute"));
-    Call(Graph, BP->GeneratedClass, TEXT("DrawHold"), Then(LinkDisplay));
+    auto* Draw = Call(Graph, BP->GeneratedClass, TEXT("DrawSources"), Pin(More, TEXT("else")));
+    Wire(Local, Draw, TEXT("Recipient"));
+    for (auto* Ignore : {HasLocal, Alive, HasAffliction}) Wire(Pin(Ignore, TEXT("else")), Draw, TEXT("execute"));
 }

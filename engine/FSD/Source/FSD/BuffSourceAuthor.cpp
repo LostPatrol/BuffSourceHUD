@@ -47,9 +47,10 @@ using K2 = UEdGraphSchema_K2;
 using Gameplay = UGameplayStatics;
 using System = UKismetSystemLibrary;
 
-// Package only the mission initializer and the local badge widget.
+// Package the mission initializer, local badge widget, and authority snapshot.
 constexpr TCHAR CavePath[] = TEXT("/Game/BuffSourceHUD/InitCave");
 constexpr TCHAR WidgetPath[] = TEXT("/Game/BuffSourceHUD/WBP_BuffSources");
+constexpr TCHAR SnapshotPath[] = TEXT("/Game/BuffSourceHUD/BP_BuffSourceSnapshot");
 // Stock mission HUD imports. The corresponding editor stand-ins stay out of the player Pak.
 constexpr TCHAR MainPath[] = TEXT("/Game/UI/MainOnscreenHUD/HUD_Main");
 constexpr TCHAR IndicatorPath[] = TEXT("/Game/UI/MainOnscreenHUD/HUD_DamageClass_Indicator");
@@ -82,6 +83,15 @@ struct StockRefs
     UTexture2D* HoldIcon;
     TArray<UPlayerCharacterID*> CharacterIDs;
     TArray<UTexture2D*> ClassIcons;
+    UClass* HostLink;
+    UClass* HostBoost;
+    UClass* HostShield;
+    UClass* HostRadiation;
+    UClass* HoldComponent;
+    UClass* RadiationCloud;
+    UPawnAffliction* BoostAffliction;
+    UPawnAffliction* RadiationAffliction;
+    UPawnAffliction* ShieldAffliction;
 };
 
 #include "BuffGraph.inl"
@@ -124,6 +134,14 @@ void Member(UBlueprint* Blueprint, const TCHAR* Name, UClass* Class, bool bArray
     check(FBlueprintEditorUtils::AddMemberVariable(Blueprint, Name, PinType));
 }
 
+// Compile an editor-only class for an import provided by the original game.
+UClass* StockClass(const TCHAR* Path, UClass* Parent)
+{
+    auto* Blueprint = Make(Path, Parent);
+    Compile(Blueprint, true);
+    return Blueprint->GeneratedClass;
+}
+
 // Make a typed reference. The release excludes the fixture and resolves the game's object.
 template<class T> T* StockAsset(const TCHAR* Path)
 {
@@ -146,6 +164,7 @@ StockRefs MakeStock()
     Compile(Item, true);
     auto* Indicator = Make(IndicatorPath, UUserWidget::StaticClass());
     Member(Indicator, TEXT("AfflictionBox_Right"), UHorizontalBox::StaticClass());
+    Member(Indicator, TEXT("AfflictionBox_Left"), UHorizontalBox::StaticClass());
     Compile(Indicator, true);
     auto* Hud = Make(MainPath, UFSDMainHUDWidget::StaticClass());
     Member(Hud, TEXT("HUD_DamageClass_Indicator"), Indicator->GeneratedClass);
@@ -157,8 +176,21 @@ StockRefs MakeStock()
         StockAsset<UPawnStat>(TEXT("/Game/GameElements/PawnStats/PST_ShieldLinkRange")),
         StockAsset<UPawnStat>(TEXT("/Game/GameElements/PawnStats/PST_HoldTheLineDistance")),
         StockAsset<UPawnStat>(TEXT("/Game/GameElements/PawnStats/PST_HoldTheLineDamageResistanceOthers")),
-        StockAsset<UTexture2D>(TEXT("/Game/UI/Art/Icons/Icons_KPI_Perks/Icon_HoldTheLine")), {}, {}
+        StockAsset<UTexture2D>(TEXT("/Game/UI/Art/Icons/Icons_KPI_Perks/Icon_HoldTheLine")), {}, {},
+        StockClass(TEXT("/Game/GameElements/KPI/Perks/STE_ShieldLink"), UStatusEffect::StaticClass()),
+        StockClass(TEXT("/Game/GameElements/KPI/Perks/STE_ShieldBoost"), UStatusEffect::StaticClass()),
+        StockClass(TEXT("/Game/WeaponsNTools/ShieldGenerator/STE_ShieldRegeneration"), UStatusEffect::StaticClass()),
+        StockClass(TEXT("/Game/LevelElements/RoomObjects/Hazards/STE_Radiation_MiniNuke_Player"), UStatusEffect::StaticClass()),
+        nullptr,
+        StockClass(TEXT("/Game/WeaponsNTools/GrenadeLauncher/BP_MiniNuke_RadiationCloud"), AActor::StaticClass()),
+        StockAsset<UPawnAffliction>(TEXT("/Game/GameElements/PawnAffliction/PAF_ShieldBoost")),
+        StockAsset<UPawnAffliction>(TEXT("/Game/GameElements/PawnAffliction/PAF_Radiated")),
+        StockAsset<UPawnAffliction>(TEXT("/Game/GameElements/PawnAffliction/PAF_ShieldRegeneration"))
     };
+    auto* HoldComponent = Make(TEXT("/Game/GameElements/KPI/Perks/BP_HoldTheLine"), UActorComponent::StaticClass());
+    Member(HoldComponent, TEXT("PlayersNearby"), APlayerCharacter::StaticClass(), true);
+    Compile(HoldComponent, true);
+    Stock.HoldComponent = HoldComponent->GeneratedClass;
     for (const auto* Class : Classes)
     {
         Stock.CharacterIDs.Add(StockAsset<UPlayerCharacterID>(*FString::Printf(TEXT("/Game/Character/%sID"), Class)));
@@ -206,6 +238,7 @@ UClass* MakeWidget()
 }
 
 #include "BuffSources.inl"
+#include "BuffAuthority.inl"
 #include "BuffHud.inl"
 
 // Keep the editor fixtures out of both the release whitelist and the cooked registry.
@@ -214,7 +247,7 @@ bool WriteRegistry(const FString& InputPath, const FString& OutputPath)
     TUniquePtr<FArchive> Input(IFileManager::Get().CreateFileReader(*InputPath));
     FAssetRegistryState State;
     if (!Input || !State.Load(*Input)) return false;
-    const TSet<FName> Packages{FName(CavePath), FName(WidgetPath)};
+    const TSet<FName> Packages{FName(CavePath), FName(WidgetPath), FName(SnapshotPath)};
     FAssetRegistrySerializationOptions Options;
     Options.bSerializeAssetRegistry = true;
     Options.bSerializePackageData = true;
@@ -233,7 +266,7 @@ int32 UBuffSourceAuthorCommandlet::Main(const FString& Params)
     if (FParse::Value(*Params, TEXT("RegistryInput="), In) && FParse::Value(*Params, TEXT("RegistryOutput="), Out))
         return WriteRegistry(In, Out) ? 0 : 1;
     const auto Stock = MakeStock();
-    MakeController(Stock, MakeWidget());
+    MakeController(Stock, MakeWidget(), MakeSnapshot());
     UE_LOG(LogTemp, Display, TEXT("BUFF_SOURCE_HUD_GENERATED"));
     return 0;
 }

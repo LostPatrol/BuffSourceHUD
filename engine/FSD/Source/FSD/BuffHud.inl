@@ -14,10 +14,10 @@ UEdGraphPin* Parent(UEdGraph* Graph, UEdGraphPin* Widget)
     return Out(Call(Graph, UWidget::StaticClass(), TEXT("GetParent"), nullptr, Widget));
 }
 
-// Resolve the active stock indicator and its positive-effect row.
-void MakeStockRow(UBlueprint* BP, const StockRefs& Stock)
+// Resolve one side of the stock affliction indicator.
+void MakeStockRow(UBlueprint* BP, const StockRefs& Stock, bool bDebuff)
 {
-    auto* Entry = Function(BP, TEXT("FindBuffRow"));
+    auto* Entry = Function(BP, bDebuff ? TEXT("FindDebuffRow") : TEXT("FindBuffRow"));
     auto* Graph = Entry->GetGraph();
     auto* Controller = Out(Call(Graph, Gameplay::StaticClass(), TEXT("GetPlayerController")));
     auto* HasController = Branch(Graph, Then(Entry), Valid(Graph, Controller));
@@ -28,18 +28,19 @@ void MakeStockRow(UBlueprint* BP, const StockRefs& Stock)
     auto* HasMain = Branch(Graph, Then(HasHUD), Valid(Graph, Main));
     auto* Indicator = Read(Graph, Stock.Hud, TEXT("HUD_DamageClass_Indicator"), Main);
     auto* HasIndicator = Branch(Graph, Then(HasMain), Valid(Graph, Indicator));
-    auto* Row = Read(Graph, Stock.Indicator, TEXT("AfflictionBox_Right"), Indicator);
+    auto* Row = Read(Graph, Stock.Indicator, bDebuff ? TEXT("AfflictionBox_Left") : TEXT("AfflictionBox_Right"), Indicator);
     ReturnObject(Graph, Then(HasIndicator), UHorizontalBox::StaticClass(), Row);
     for (auto* Missing : {HasController, HasHUD, HasMain, HasIndicator})
         ReturnObject(Graph, Pin(Missing, TEXT("else")), UHorizontalBox::StaticClass());
 }
 
-// Find the original Shield Link icon canvas so its badge follows the original icon.
-void MakeLinkCanvas(UBlueprint* BP, const StockRefs& Stock)
+// Find the original icon's canvas for a matching stock affliction.
+void MakeEffectCanvas(UBlueprint* BP, const StockRefs& Stock)
 {
-    auto* Entry = Function(BP, TEXT("FindLinkCanvas"));
+    auto* Entry = Function(BP, TEXT("FindEffectCanvas"));
     auto* Graph = Entry->GetGraph();
     auto* Row = Input(Entry, TEXT("Row"), K2::PC_Object, UHorizontalBox::StaticClass());
+    auto* Effect = Input(Entry, TEXT("Effect"), K2::PC_Object, UPawnAffliction::StaticClass());
     auto* Index = Read(Graph, nullptr, TEXT("SearchIndex"));
     auto* Count = Out(Call(Graph, UPanelWidget::StaticClass(), TEXT("GetChildrenCount"), nullptr, Row));
     auto* More = Branch(Graph, Store(Graph, Then(Entry), TEXT("SearchIndex"), nullptr, TEXT("0")),
@@ -51,7 +52,7 @@ void MakeLinkCanvas(UBlueprint* BP, const StockRefs& Stock)
     auto* Affliction = Read(Graph, Stock.Item, TEXT("Affliction"), Item);
     auto* Compare = Call(Graph, UKismetMathLibrary::StaticClass(), TEXT("EqualEqual_ObjectObject"));
     Wire(Affliction, Compare, TEXT("A"));
-    Pin(Compare, TEXT("B"))->DefaultObject = Stock.LinkAffliction;
+    Wire(Effect, Compare, TEXT("B"));
     auto* Match = Branch(Graph, Then(HasItem), Out(Compare));
     auto* Icon = Read(Graph, Stock.Item, TEXT("Icon"), Item);
     auto* HasIcon = Branch(Graph, Then(Match), Valid(Graph, Icon));
@@ -125,27 +126,32 @@ UEdGraphPin* AttachHold(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* View, U
 }
 
 // Reuse an owned widget and reopen it on the current HUD when necessary.
-void MakeDraw(UBlueprint* BP, UClass* Widget, const StockRefs& Stock, bool bLink)
+void MakeDraw(UBlueprint* BP, UClass* Widget, const StockRefs& Stock, const SourceEffect& Effect, UPawnAffliction* Affliction)
 {
-    const auto* ViewField = bLink ? TEXT("LinkView") : TEXT("HoldView");
-    const auto* ImageField = bLink ? TEXT("LinkIcons") : TEXT("HoldIcons");
-    auto* Entry = Function(BP, bLink ? TEXT("DrawLink") : TEXT("DrawHold"));
+    auto* Entry = Function(BP, Effect.Draw);
     auto* Graph = Entry->GetGraph();
-    auto* Images = Read(Graph, nullptr, ImageField);
-    auto* View = Read(Graph, nullptr, ViewField);
+    auto* LinkConfirmed = &Effect == &PassiveLink ? Input(Entry, TEXT("Confirmed"), K2::PC_Boolean) : nullptr;
+    auto* Images = Read(Graph, nullptr, Effect.Images);
+    auto* View = Read(Graph, nullptr, Effect.Slot);
     auto* Count = ArrayCall(Graph, TEXT("Array_Length"), Images);
-    // Overlapping Shield Link perks can produce one shared native effect with no replicated owner.
-    auto* Active = Branch(Graph, Then(Entry), Math(Graph, bLink ? TEXT("EqualEqual_IntInt") : TEXT("Greater_IntInt"),
-        Out(Count), nullptr, bLink ? TEXT("1") : TEXT("0")));
-    auto* RowCall = Call(Graph, BP->GeneratedClass, TEXT("FindBuffRow"), Then(Active));
+    auto* HasIcons = Math(Graph, TEXT("Greater_IntInt"), Out(Count), nullptr, TEXT("0"));
+    if (LinkConfirmed)
+    {
+        // Unmodded hosts still use the original one-candidate fallback.
+        HasIcons = Math(Graph, TEXT("BooleanAND"), HasIcons, Math(Graph, TEXT("BooleanOR"), LinkConfirmed,
+            Math(Graph, TEXT("EqualEqual_IntInt"), Out(Count), nullptr, TEXT("1"))));
+    }
+    auto* Active = Branch(Graph, Then(Entry), HasIcons);
+    auto* RowCall = Call(Graph, BP->GeneratedClass, &Effect == &Radiation ? TEXT("FindDebuffRow") : TEXT("FindBuffRow"), Then(Active));
     auto* Row = Pin(RowCall, TEXT("Value"));
     auto* HasRow = Branch(Graph, Then(RowCall), Valid(Graph, Row));
     auto* Ready = Then(HasRow);
     UEdGraphPin* Target = Row;
-    if (bLink)
+    if (Affliction)
     {
-        auto* Find = Call(Graph, BP->GeneratedClass, TEXT("FindLinkCanvas"), Ready);
+        auto* Find = Call(Graph, BP->GeneratedClass, TEXT("FindEffectCanvas"), Ready);
         Wire(Row, Find, TEXT("Row"));
+        Pin(Find, TEXT("Effect"))->DefaultObject = Affliction;
         Target = Pin(Find, TEXT("Value"));
         Ready = Then(Find);
     }
@@ -159,16 +165,42 @@ void MakeDraw(UBlueprint* BP, UClass* Widget, const StockRefs& Stock, bool bLink
     WidgetPin->DefaultObject = Widget;
     Create->PinDefaultValueChanged(WidgetPin);
     Wire(Out(Call(Graph, Gameplay::StaticClass(), TEXT("GetPlayerController"))), Create, TEXT("OwningPlayer"));
-    auto* StoreView = Store(Graph, Then(Create), ViewField, CastTo(Graph, Out(Create), Widget));
+    auto* StoreView = Store(Graph, Then(Create), Effect.Slot, CastTo(Graph, Out(Create), Widget));
     auto* Attached = Branch(Graph, Then(Exists), Math(Graph, TEXT("EqualEqual_ObjectObject"), Parent(Graph, View), Target));
     auto* HasView = Branch(Graph, StoreView, Valid(Graph, View));
     Wire(Pin(Attached, TEXT("else")), HasView, TEXT("execute"));
-    auto* Add = bLink ? AttachCanvas(Graph, Then(HasView), View, Target) :
+    auto* Add = Affliction ? AttachCanvas(Graph, Then(HasView), View, Target) :
         AttachHold(Graph, Then(HasView), View, Row, Widget, Stock.HoldIcon);
     auto* Paint = Call(Graph, BP->GeneratedClass, TEXT("PaintBadges"), Add);
     Wire(Then(Attached), Paint, TEXT("execute"));
     Wire(View, Paint, TEXT("View"));
     Wire(Images, Paint, TEXT("Images"));
+}
+
+// Draw the authority results when present and keep the current guest-only fallback.
+void MakeDrawSources(UBlueprint* BP)
+{
+    auto* Entry = Function(BP, TEXT("DrawSources"));
+    auto* Graph = Entry->GetGraph();
+    auto* Recipient = Input(Entry, TEXT("Recipient"), K2::PC_Object, APlayerCharacter::StaticClass());
+    auto* ReadSnapshot = Call(Graph, BP->GeneratedClass, TEXT("FindSnapshot"), Then(Entry));
+    Wire(Recipient, ReadSnapshot, TEXT("Recipient"));
+    auto* Relay = Pin(ReadSnapshot, TEXT("Value"));
+    auto* Exec = Then(ReadSnapshot);
+    for (const auto* Effect : SourceEffects)
+    {
+        if (Effect != &PassiveLink && Effect != &HoldLine)
+            Exec = Then(ArrayCall(Graph, TEXT("Array_Clear"), Read(Graph, nullptr, Effect->Images), Exec));
+        auto* ReadImages = Call(Graph, BP->GeneratedClass, *FString::Printf(TEXT("Read%sImages"), Effect->Sources), Exec);
+        Wire(Relay, ReadImages, TEXT("Snapshot"));
+        Exec = Then(ReadImages);
+    }
+    for (const auto* Effect : SourceEffects)
+    {
+        auto* Draw = Call(Graph, BP->GeneratedClass, Effect->Draw, Exec);
+        if (Effect == &PassiveLink) Wire(Valid(Graph, Relay), Draw, TEXT("Confirmed"));
+        Exec = Then(Draw);
+    }
 }
 
 // Start the local controller's sampler as soon as the mission loader creates it.
@@ -191,36 +223,57 @@ void MakeTimer(UBlueprint* BP)
     End->EventReference.SetExternalMember(TEXT("ReceiveEndPlay"), AActor::StaticClass());
     End->bOverrideFunction = true;
     End->AllocateDefaultPins();
-    auto* Link = Read(Graph, nullptr, TEXT("LinkView"));
-    auto* Hold = Read(Graph, nullptr, TEXT("HoldView"));
-    auto* HasLink = Branch(Graph, Then(End), Valid(Graph, Link));
-    auto* RemoveLink = Call(Graph, UWidget::StaticClass(), TEXT("RemoveFromParent"), Then(HasLink), Link);
-    auto* HasHold = Branch(Graph, Pin(HasLink, TEXT("else")), Valid(Graph, Hold));
-    Wire(Then(RemoveLink), HasHold, TEXT("execute"));
-    Call(Graph, UWidget::StaticClass(), TEXT("RemoveFromParent"), Then(HasHold), Hold);
+    auto* Exec = Then(End);
+    UEdGraphPin* Missing = nullptr;
+    for (const auto* Effect : SourceEffects)
+    {
+        auto* View = Read(Graph, nullptr, Effect->Slot);
+        auto* Exists = Branch(Graph, Exec, Valid(Graph, View));
+        if (Missing) Wire(Missing, Exists, TEXT("execute"));
+        Exec = Then(Call(Graph, UWidget::StaticClass(), TEXT("RemoveFromParent"), Then(Exists), View));
+        Missing = Pin(Exists, TEXT("else"));
+    }
 }
 
-// Generate the full Blueprint without runtime native code or custom replication.
-void MakeController(const StockRefs& Stock, UClass* Widget)
+// Generate the local HUD and the listen-server sampler in the same Blueprint.
+void MakeController(const StockRefs& Stock, UClass* Widget, UClass* Snapshot)
 {
     auto* BP = Make(CavePath, AActor::StaticClass());
-    Member(BP, TEXT("LinkIcons"), UTexture2D::StaticClass(), true);
-    Member(BP, TEXT("HoldIcons"), UTexture2D::StaticClass(), true);
-    Member(BP, TEXT("LinkView"), Widget);
-    Member(BP, TEXT("HoldView"), Widget);
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("RosterIndex"), Type(K2::PC_Int)));
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("SearchIndex"), Type(K2::PC_Int)));
+    for (const auto* Effect : SourceEffects)
+    {
+        Member(BP, Effect->Images, UTexture2D::StaticClass(), true);
+        Member(BP, Effect->Slot, Widget);
+    }
+    Member(BP, CollectedSources, APlayerCharacter::StaticClass(), true);
+    Member(BP, TEXT("CurrentSnapshot"), Snapshot);
+    for (const auto* Index : {TEXT("RosterIndex"), TEXT("SearchIndex"), SourceIndex, SnapshotIndex, RecipientIndex, ImageIndex})
+        check(FBlueprintEditorUtils::AddMemberVariable(BP, Index, Type(K2::PC_Int)));
     Compile(BP);
     MakeGlyphLookup(BP, Stock);
     MakeGlyphTint(BP, Stock);
     Compile(BP);
-    MakeStockRow(BP, Stock);
-    MakeLinkCanvas(BP, Stock);
+    MakeStockRow(BP, Stock, false);
+    MakeStockRow(BP, Stock, true);
+    MakeEffectCanvas(BP, Stock);
     MakeBadgePaint(BP, Widget);
+    MakeFindSnapshot(BP, Snapshot);
+    MakeSpawnSnapshot(BP, Snapshot);
+    for (const auto* Effect : SourceEffects)
+    {
+        MakeCollector(BP, Stock, *Effect);
+        MakeSnapshotImages(BP, Snapshot, *Effect);
+    }
     Compile(BP);
     MakeConsiderSource(BP, Stock);
-    MakeDraw(BP, Widget, Stock, true);
-    MakeDraw(BP, Widget, Stock, false);
+    MakeDraw(BP, Widget, Stock, PassiveLink, Stock.LinkAffliction);
+    MakeDraw(BP, Widget, Stock, HoldLine, nullptr);
+    MakeDraw(BP, Widget, Stock, Boost, Stock.BoostAffliction);
+    MakeDraw(BP, Widget, Stock, GunnerShield, Stock.ShieldAffliction);
+    MakeDraw(BP, Widget, Stock, Radiation, Stock.RadiationAffliction);
+    MakeRefreshSnapshot(BP, Snapshot);
+    Compile(BP);
+    MakeAuthoritySampler(BP);
+    MakeDrawSources(BP);
     Compile(BP);
     MakeSample(BP, Stock);
     MakeTimer(BP);
