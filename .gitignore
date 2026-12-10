@@ -1,0 +1,6 @@
+# Keep cooked assets and editor intermediates out of the source repository.
+dist/
+Binaries/
+Intermediate/
+Saved/
+.vs/
