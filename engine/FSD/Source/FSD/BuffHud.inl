@@ -59,7 +59,9 @@ void MakeEffectCanvas(UBlueprint* BP, const StockRefs& Stock)
     auto* Match = Branch(Graph, Then(HasItem), Out(Compare));
     auto* Icon = Read(Graph, Stock.Item, TEXT("Icon"), Item);
     auto* HasIcon = Branch(Graph, Then(Match), Valid(Graph, Icon));
-    auto* Visible = Branch(Graph, Then(HasIcon), Out(Call(Graph, UWidget::StaticClass(), TEXT("IsVisible"), nullptr, Icon)));
+    auto* Visible = Branch(Graph, Then(HasIcon), Math(Graph, TEXT("BooleanAND"),
+        Out(Call(Graph, UWidget::StaticClass(), TEXT("IsVisible"), nullptr, Item)),
+        Out(Call(Graph, UWidget::StaticClass(), TEXT("IsVisible"), nullptr, Icon))));
     ReturnObject(Graph, Then(Visible), UCanvasPanel::StaticClass(), CastTo(Graph, Parent(Graph, Icon), UCanvasPanel::StaticClass()));
     ReturnObject(Graph, Pin(More, TEXT("else")), UCanvasPanel::StaticClass());
     auto* Next = Store(Graph, Pin(Match, TEXT("else")), TEXT("SearchIndex"), Math(Graph, TEXT("Add_IntInt"), Index, nullptr, TEXT("1")));
@@ -69,10 +71,10 @@ void MakeEffectCanvas(UBlueprint* BP, const StockRefs& Stock)
     Wire(Next, More, TEXT("execute"));
 }
 
-// Prefer a visible SEDI icon or positive row and keep the native layout as fallback.
-void MakeEffectTarget(UBlueprint* BP, bool bDebuff)
+// Match SEDI or either stock column, which can both contain the same affliction on different peers.
+void MakeEffectTarget(UBlueprint* BP)
 {
-    auto* Entry = Function(BP, bDebuff ? TEXT("FindDebuffTarget") : TEXT("FindBuffTarget"));
+    auto* Entry = Function(BP, TEXT("FindEffectTarget"));
     auto* Graph = Entry->GetGraph();
     auto* Affliction = Input(Entry, TEXT("Affliction"), K2::PC_Object, UPawnAffliction::StaticClass());
     auto* Sedi = Call(Graph, BP->GeneratedClass, TEXT("FindSediTarget"), Then(Entry));
@@ -80,16 +82,28 @@ void MakeEffectTarget(UBlueprint* BP, bool bDebuff)
     auto* SediTarget = Pin(Sedi, TEXT("Value"));
     auto* Found = Branch(Graph, Then(Sedi), Valid(Graph, SediTarget));
     ReturnObject(Graph, Then(Found), UWidget::StaticClass(), SediTarget);
-    auto* Stock = Call(Graph, BP->GeneratedClass, bDebuff ? TEXT("FindDebuffRow") : TEXT("FindBuffRow"), Pin(Found, TEXT("else")));
-    auto* Row = Pin(Stock, TEXT("Value"));
-    auto* HasRow = Branch(Graph, Then(Stock), Valid(Graph, Row));
-    ReturnObject(Graph, Pin(HasRow, TEXT("else")), UWidget::StaticClass());
-    auto* HasEffect = Branch(Graph, Then(HasRow), Valid(Graph, Affliction));
-    ReturnObject(Graph, Pin(HasEffect, TEXT("else")), UWidget::StaticClass(), Row);
-    auto* Canvas = Call(Graph, BP->GeneratedClass, TEXT("FindEffectCanvas"), Then(HasEffect));
-    Wire(Row, Canvas, TEXT("Row"));
-    Wire(Affliction, Canvas, TEXT("Effect"));
-    ReturnObject(Graph, Then(Canvas), UWidget::StaticClass(), Pin(Canvas, TEXT("Value")));
+    auto* Right = Call(Graph, BP->GeneratedClass, TEXT("FindBuffRow"), Pin(Found, TEXT("else")));
+    auto* RightRow = Pin(Right, TEXT("Value"));
+    auto* HasEffect = Branch(Graph, Then(Right), Valid(Graph, Affliction));
+    ReturnObject(Graph, Pin(HasEffect, TEXT("else")), UWidget::StaticClass(), RightRow);
+
+    auto* HasRight = Branch(Graph, Then(HasEffect), Valid(Graph, RightRow));
+    auto* RightCanvas = Call(Graph, BP->GeneratedClass, TEXT("FindEffectCanvas"), Then(HasRight));
+    Wire(RightRow, RightCanvas, TEXT("Row"));
+    Wire(Affliction, RightCanvas, TEXT("Effect"));
+    auto* RightTarget = Pin(RightCanvas, TEXT("Value"));
+    auto* FoundRight = Branch(Graph, Then(RightCanvas), Valid(Graph, RightTarget));
+    ReturnObject(Graph, Then(FoundRight), UWidget::StaticClass(), RightTarget);
+
+    auto* Left = Call(Graph, BP->GeneratedClass, TEXT("FindDebuffRow"), Pin(FoundRight, TEXT("else")));
+    Wire(Pin(HasRight, TEXT("else")), Left, TEXT("execute"));
+    auto* LeftRow = Pin(Left, TEXT("Value"));
+    auto* HasLeft = Branch(Graph, Then(Left), Valid(Graph, LeftRow));
+    auto* LeftCanvas = Call(Graph, BP->GeneratedClass, TEXT("FindEffectCanvas"), Then(HasLeft));
+    Wire(LeftRow, LeftCanvas, TEXT("Row"));
+    Wire(Affliction, LeftCanvas, TEXT("Effect"));
+    ReturnObject(Graph, Then(LeftCanvas), UWidget::StaticClass(), Pin(LeftCanvas, TEXT("Value")));
+    ReturnObject(Graph, Pin(HasLeft, TEXT("else")), UWidget::StaticClass());
 }
 
 // Update the three small role images, collapsing unused slots.
@@ -200,7 +214,7 @@ void MakeDraw(UBlueprint* BP, UClass* Widget, const StockRefs& Stock, const Sour
             Math(Graph, TEXT("EqualEqual_IntInt"), Out(Count), nullptr, TEXT("1"))));
     }
     auto* Active = Branch(Graph, Then(Entry), HasIcons);
-    auto* Find = Call(Graph, BP->GeneratedClass, &Effect == &Radiation ? TEXT("FindDebuffTarget") : TEXT("FindBuffTarget"), Then(Active));
+    auto* Find = Call(Graph, BP->GeneratedClass, TEXT("FindEffectTarget"), Then(Active));
     Pin(Find, TEXT("Affliction"))->DefaultObject = Affliction;
     auto* Target = Pin(Find, TEXT("Value"));
     auto* ValidTarget = Branch(Graph, Then(Find), Valid(Graph, Target));
@@ -326,8 +340,7 @@ void MakeController(const StockRefs& Stock, UClass* Widget, UClass* Snapshot, UC
         MakeSnapshotImages(BP, Snapshot, *Effect);
     }
     Compile(BP);
-    MakeEffectTarget(BP, false);
-    MakeEffectTarget(BP, true);
+    MakeEffectTarget(BP);
     Compile(BP);
     MakeConsiderSource(BP, Stock);
     MakeDraw(BP, Widget, Stock, PassiveLink, Stock.LinkAffliction);

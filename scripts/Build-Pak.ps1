@@ -74,6 +74,6 @@ Get-FileHash -LiteralPath (Join-Path $dist (Split-Path $pak -Leaf)) -Algorithm S
 
 # Archive the tested runtime package with its notices at the ZIP root.
 $notice = Join-Path $projectRoot 'LICENSES.txt'
-$zip = Join-Path $dist 'BuffSourceHUD-1.1.1.zip'
+$zip = Join-Path $dist 'BuffSourceHUD-1.1.2.zip'
 Compress-Archive -LiteralPath (Join-Path $dist 'BuffSourceHUD_P.pak'),$notice -DestinationPath $zip -Force
 Get-FileHash -LiteralPath $zip -Algorithm SHA256
